@@ -40,7 +40,6 @@ async function authWriteUser(user) {
     prefer: "resolution=merge-duplicates,return=minimal",
     body: { id: user.id, phone_number: user.phoneNumber, record: user },
   });
-  return rows;
 }
 
 async function authFindUserByPhone(phoneNumber) {
