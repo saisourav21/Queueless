@@ -2681,6 +2681,14 @@
     `;
   }
 
+  function canConfigurePhoneEmailLocally() {
+    return ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+  }
+
+  function renderPhoneEmailAdminNotice() {
+    return `<div class="alert-banner alert-blue"><span>ℹ️</span><div>Phone.email sign-in isn't configured yet. An administrator must add a valid <code>PHONE_EMAIL_CLIENT_ID</code> in Vercel Project Settings → Environment Variables.</div></div>`;
+  }
+
   function bindClientIdSetupForm(onSaved) {
     const form = document.getElementById("pe-setup-form");
     if (!form) return;
@@ -2713,7 +2721,7 @@
           clientId
             ? `<div class="muted">Verify your mobile number via Phone.email. Your session stays active for 24 hours.</div>
                <div id="pe-login-mount" class="pe-mount-box"></div>`
-            : `${renderClientIdSetupBlock()}
+          : `${canConfigurePhoneEmailLocally() ? renderClientIdSetupBlock() : renderPhoneEmailAdminNotice()}
                <div id="pe-login-mount" class="pe-mount-box hidden"></div>`
         }
       </div>
@@ -2721,7 +2729,7 @@
     );
     if (clientId) {
       mountPhoneEmailWidget("pe-login-mount", clientId);
-    } else {
+    } else if (canConfigurePhoneEmailLocally()) {
       bindClientIdSetupForm((savedId) => {
         const form = document.getElementById("pe-setup-form");
         if (form) form.remove();
@@ -2747,7 +2755,7 @@
           clientId
             ? `<div class="muted">Enter your new MPIN above, then verify your phone number via Phone.email to reset it.</div>
                <div id="pe-reset-mount" class="pe-mount-box"></div>`
-            : `${renderClientIdSetupBlock()}
+          : `${canConfigurePhoneEmailLocally() ? renderClientIdSetupBlock() : renderPhoneEmailAdminNotice()}
                <div id="pe-reset-mount" class="pe-mount-box hidden"></div>`
         }
       </div>
@@ -2755,7 +2763,7 @@
     );
     if (clientId) {
       mountPhoneEmailWidget("pe-reset-mount", clientId);
-    } else {
+    } else if (canConfigurePhoneEmailLocally()) {
       bindClientIdSetupForm((savedId) => {
         const form = document.getElementById("pe-setup-form");
         if (form) form.remove();
@@ -2947,12 +2955,16 @@
     }
 
     const mount = document.getElementById("pe-register-mount");
-    if (!state.authConfig.phoneEmailClientId) {
+    if (!state.authConfig.phoneEmailClientId && canConfigurePhoneEmailLocally()) {
       openModal("Set up Phone.email", renderClientIdSetupBlock());
       bindClientIdSetupForm((savedId) => {
         closeModal();
         mountPhoneEmailWidget(mount.id, savedId, true);
       });
+      return;
+    }
+    if (!state.authConfig.phoneEmailClientId) {
+      showAuthBanner("Phone.email sign-in isn't configured. An administrator must add PHONE_EMAIL_CLIENT_ID in Vercel Project Settings → Environment Variables.", "error");
       return;
     }
 

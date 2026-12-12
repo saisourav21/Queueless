@@ -62,7 +62,7 @@ Open **http://localhost:8000/** in your browser.
 
 ### Deploy to Vercel
 
-This repository includes `vercel.json` for the Queueless web app, API, and bundled MediClaim frontend. Before deploying, run [`supabase-vercel-auth.sql`](./supabase-vercel-auth.sql) once in the Supabase SQL Editor, then add the values from `.env.vercel.example` in Vercel Project Settings → Environment Variables. `PHONE_EMAIL_CLIENT_ID`, `SESSION_SECRET`, `NEXT_PUBLIC_SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` are required; the anon key and Gemini key enable their respective features. Never commit real keys. Authentication records and sessions use the private Supabase tables on Vercel; local development continues to use JSON files when Supabase is not configured.
+This repository includes `vercel.json` for the Queueless web app, API, and bundled MediClaim frontend. Apply [`supabase/migrations/20261213040000_queueless_auth.sql`](./supabase/migrations/20261213040000_queueless_auth.sql) in the Supabase SQL Editor, then add the values from `.env.vercel.example` in Vercel Project Settings → Environment Variables. `PHONE_EMAIL_CLIENT_ID`, `SESSION_SECRET`, `NEXT_PUBLIC_SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` are required; the anon key and Gemini key enable their respective features. Never commit real keys. Authentication records and sessions use the private Supabase tables on Vercel; local development continues to use JSON files when Supabase is not configured.
 
 ---
 

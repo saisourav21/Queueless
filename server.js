@@ -30,6 +30,10 @@ loadEnvFile(ENV_PATH);
 
 const PORT = Number(process.env.PORT) || 8000;
 let PHONE_EMAIL_CLIENT_ID = (process.env.PHONE_EMAIL_CLIENT_ID || "").trim();
+function isPhoneEmailClientId(value) {
+  const id = String(value || "").trim();
+  return id !== "PHONE_EMAIL_CLIENT_ID" && /^[a-zA-Z0-9._-]{6,120}$/.test(id);
+}
 const ALLOWED_PHONE_HOSTS = (process.env.ALLOWED_PHONE_HOSTS || "user.phone.email")
   .split(",")
   .map((h) => h.trim().toLowerCase())
@@ -417,10 +421,13 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "GET" && pathname === "/api/config") {
+    const phoneEmailClientId = isPhoneEmailClientId(PHONE_EMAIL_CLIENT_ID)
+      ? PHONE_EMAIL_CLIENT_ID
+      : "";
     return sendJson(res, 200, {
       appName: "Queueless",
-      phoneEmailClientId: PHONE_EMAIL_CLIENT_ID,
-      phoneEmailConfigured: Boolean(PHONE_EMAIL_CLIENT_ID),
+      phoneEmailClientId,
+      phoneEmailConfigured: Boolean(phoneEmailClientId),
       supabase: supabase.getSupabasePublicConfig(),
     });
   }
@@ -432,7 +439,7 @@ async function handleApi(req, res, pathname) {
     try {
       const body = await readJsonBody(req);
       const clientId = String(body.clientId || "").trim();
-      if (!/^[a-zA-Z0-9_-]{6,80}$/.test(clientId)) {
+      if (!isPhoneEmailClientId(clientId)) {
         return sendJson(res, 400, { ok: false, error: "Enter a valid Phone.email Client ID." });
       }
       savePhoneEmailClientIdToEnv(clientId);
