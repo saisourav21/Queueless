@@ -242,15 +242,20 @@ function parseCookies(req) {
   return out;
 }
 
-function createSession(res, userId) {
+async function createSession(res, userId) {
   const sid = crypto.randomBytes(24).toString("hex");
-  const sessions = readSessions();
   const now = Date.now();
-  for (const [key, val] of Object.entries(sessions)) {
-    if (!val || val.expiresAt < now) delete sessions[key];
+  const session = { userId, expiresAt: now + SESSION_TTL_MS };
+  if (supabase.isSupabaseConfigured()) {
+    await supabase.authWriteSession(sid, session);
+  } else {
+    const sessions = readSessions();
+    for (const [key, val] of Object.entries(sessions)) {
+      if (!val || val.expiresAt < now) delete sessions[key];
+    }
+    sessions[sid] = session;
+    writeSessions(sessions);
   }
-  sessions[sid] = { userId, expiresAt: now + SESSION_TTL_MS };
-  writeSessions(sessions);
 
   const signed = signSessionId(sid);
   res.setHeader(
@@ -259,19 +264,22 @@ function createSession(res, userId) {
   );
 }
 
-function getAuthenticatedUser(req) {
+async function getAuthenticatedUser(req) {
   const cookies = parseCookies(req);
   const sid = verifySignedSession(cookies[SESSION_COOKIE_NAME]);
   if (!sid) return null;
-  const sessions = readSessions();
-  const session = sessions[sid];
+  const session = supabase.isSupabaseConfigured()
+    ? await supabase.authReadSession(sid)
+    : readSessions()[sid];
   if (!session || session.expiresAt < Date.now()) {
-    if (session) {
+    if (session && !supabase.isSupabaseConfigured()) {
+      const sessions = readSessions();
       delete sessions[sid];
       writeSessions(sessions);
     }
     return null;
   }
+  if (supabase.isSupabaseConfigured()) return supabase.authReadUsers().then((users) => users.find((u) => u.id === session.userId) || null);
   const users = readUsers();
   return users.find((u) => u.id === session.userId) || null;
 }
@@ -334,7 +342,34 @@ function savePhoneEmailClientIdToEnv(clientId) {
   PHONE_EMAIL_CLIENT_ID = clientId;
 }
 
-function upsertVerifiedPhoneUser(verified) {
+async function upsertVerifiedPhoneUser(verified) {
+  if (supabase.isSupabaseConfigured()) {
+    let user = await supabase.authFindUserByPhone(verified.phoneNumber);
+    const now = new Date().toISOString();
+    if (user) {
+      user.countryCode = verified.countryCode || user.countryCode;
+      if (verified.firstName) user.firstName = verified.firstName;
+      if (verified.lastName) user.lastName = verified.lastName;
+      user.phoneVerified = true;
+      user.verifiedAt = now;
+      user.authProvider = "phone_email";
+    } else {
+      user = {
+        id: `usr_${crypto.randomBytes(6).toString("hex")}`,
+        countryCode: verified.countryCode || "+91",
+        phoneNumber: verified.phoneNumber,
+        firstName: verified.firstName || "Queueless",
+        lastName: verified.lastName || "User",
+        mpinHash: null,
+        phoneVerified: true,
+        authProvider: "phone_email",
+        verifiedAt: now,
+        createdAt: now,
+      };
+    }
+    await supabase.authWriteUser(user);
+    return user;
+  }
   const users = readUsers();
   let user = users.find((u) => u.phoneNumber === verified.phoneNumber);
   const now = new Date().toISOString();
@@ -405,7 +440,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "GET" && pathname === "/api/auth/session") {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) return sendJson(res, 200, { authenticated: false, user: null });
     return sendJson(res, 200, { authenticated: true, user: sanitizeUser(user) });
   }
@@ -414,7 +449,7 @@ async function handleApi(req, res, pathname) {
     if (req.headers["sec-fetch-site"] === "cross-site") {
       return sendJson(res, 403, { authenticated: false, autofill: null });
     }
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) return sendJson(res, 200, { authenticated: false, autofill: null });
     const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
     const holders = readJsonFile(MOCK_POLICY_HOLDERS_FILE, []);
@@ -434,9 +469,12 @@ async function handleApi(req, res, pathname) {
     const cookies = parseCookies(req);
     const sid = verifySignedSession(cookies[SESSION_COOKIE_NAME]);
     if (sid) {
-      const sessions = readSessions();
-      delete sessions[sid];
-      writeSessions(sessions);
+      if (supabase.isSupabaseConfigured()) await supabase.authDeleteSession(sid);
+      else {
+        const sessions = readSessions();
+        delete sessions[sid];
+        writeSessions(sessions);
+      }
     }
     res.setHeader(
       "Set-Cookie",
@@ -452,8 +490,8 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 400, { ok: false, error: "user_json_url is required." });
       }
       const verified = await fetchUserFromPhoneEmail(body.user_json_url);
-      const user = upsertVerifiedPhoneUser(verified);
-      createSession(res, user.id);
+      const user = await upsertVerifiedPhoneUser(verified);
+      await createSession(res, user.id);
       if (supabase.isSupabaseConfigured()) {
         await supabase.ensureHouseholdForUser(user).catch(() => {});
       }
@@ -480,7 +518,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 400, { ok: false, error: "MPIN must be 4 to 6 digits." });
       }
 
-      const users = readUsers();
+      const users = supabase.isSupabaseConfigured() ? await supabase.authReadUsers() : readUsers();
       const user = users.find((u) => u.phoneNumber === phoneNumber);
       if (!user) {
         return sendJson(res, 401, { ok: false, error: "Account not found. Please register first." });
@@ -495,7 +533,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 401, { ok: false, error: "Incorrect MPIN." });
       }
 
-      createSession(res, user.id);
+      await createSession(res, user.id);
       if (supabase.isSupabaseConfigured()) {
         await supabase.ensureHouseholdForUser(user).catch(() => {});
       }
@@ -540,7 +578,7 @@ async function handleApi(req, res, pathname) {
         return sendJson(res, 400, { ok: false, error: "Create a 4 to 6 digit numeric MPIN." });
       }
 
-      const users = readUsers();
+      const users = supabase.isSupabaseConfigured() ? await supabase.authReadUsers() : readUsers();
       const existing = users.find((u) => u.phoneNumber === phoneNumber);
       if (existing && existing.mpinHash) {
         return sendJson(res, 409, { ok: false, error: "Mobile number is already registered. Please log in." });
@@ -574,8 +612,9 @@ async function handleApi(req, res, pathname) {
         users.push(user);
       }
 
-      writeUsers(users);
-      createSession(res, user.id);
+      if (supabase.isSupabaseConfigured()) await supabase.authWriteUser(user);
+      else writeUsers(users);
+      await createSession(res, user.id);
       if (supabase.isSupabaseConfigured()) {
         await supabase.ensureHouseholdForUser(user).catch(() => {});
       }
@@ -586,7 +625,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/auth/set-mpin") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) {
       return sendJson(res, 401, { ok: false, error: "Authentication required." });
     }
@@ -596,13 +635,14 @@ async function handleApi(req, res, pathname) {
       if (!/^\d{4,6}$/.test(mpin)) {
         return sendJson(res, 400, { ok: false, error: "MPIN must be 4 to 6 digits." });
       }
-      const users = readUsers();
+      const users = supabase.isSupabaseConfigured() ? await supabase.authReadUsers() : readUsers();
       const target = users.find((u) => u.id === authUser.id);
       if (!target) {
         return sendJson(res, 404, { ok: false, error: "User record not found." });
       }
       target.mpinHash = hashMpin(mpin);
-      writeUsers(users);
+      if (supabase.isSupabaseConfigured()) await supabase.authWriteUser(target);
+      else writeUsers(users);
       return sendJson(res, 200, { ok: true, user: sanitizeUser(target) });
     } catch (err) {
       return sendJson(res, 400, { ok: false, error: err.message });
@@ -641,7 +681,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/demo/documents") {
-    const user = getAuthenticatedUser(req);
+    const user = await getAuthenticatedUser(req);
     if (!user) return sendJson(res, 401, { error: "Sign in to Queueless before using the document demo." });
     try {
       const body = await readJsonBody(req);
@@ -665,7 +705,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/schemes/research") {
-    if (!getAuthenticatedUser(req)) return sendJson(res, 401, { error: "Sign in to Queueless before researching schemes." });
+    if (!await getAuthenticatedUser(req)) return sendJson(res, 401, { error: "Sign in to Queueless before researching schemes." });
     try {
       const body = await readJsonBody(req);
       if (body.consent !== true) return sendJson(res, 400, { error: "Approve sharing fictional sample fields with Gemini." });
@@ -708,7 +748,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "GET" && pathname === "/api/vault") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { supabase: false, records: [], members: [] });
@@ -729,7 +769,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/vault") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { ok: true, supabase: false });
@@ -772,7 +812,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "GET" && pathname === "/api/integrations") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { supabase: false, connections: [] });
@@ -787,7 +827,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/integrations") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { ok: true, supabase: false });
@@ -814,7 +854,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/family/members") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { ok: true, supabase: false });
@@ -837,7 +877,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/consents") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { ok: true, supabase: false });
@@ -862,7 +902,7 @@ async function handleApi(req, res, pathname) {
   }
 
   if (req.method === "POST" && pathname === "/api/appointments") {
-    const authUser = getAuthenticatedUser(req);
+    const authUser = await getAuthenticatedUser(req);
     if (!authUser) return sendJson(res, 401, { error: "Authentication required." });
     if (!supabase.isSupabaseConfigured()) {
       return sendJson(res, 200, { ok: true, supabase: false });
@@ -957,6 +997,16 @@ const server = http.createServer(async (req, res) => {
   return serveStatic(res, url.pathname);
 });
 
-server.listen(PORT, () => {
-  console.log(`Queueless server running at http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Queueless server running at http://localhost:${PORT}`);
+  });
+}
+
+module.exports = {
+  handler(req, res) {
+    const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    if (url.pathname.startsWith("/api/")) return handleApi(req, res, url.pathname);
+    return serveStatic(res, url.pathname);
+  },
+};

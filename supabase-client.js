@@ -29,6 +29,46 @@ function isSupabaseConfigured() {
   return getConfig().configured;
 }
 
+async function authReadUsers() {
+  const rows = await rest("queueless_users", { query: "?select=record&limit=10000" });
+  return (Array.isArray(rows) ? rows : []).map((row) => row.record).filter(Boolean);
+}
+
+async function authWriteUser(user) {
+  await rest("queueless_users", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=minimal",
+    body: { id: user.id, phone_number: user.phoneNumber, record: user },
+  });
+  return rows;
+}
+
+async function authFindUserByPhone(phoneNumber) {
+  const rows = await rest("queueless_users", {
+    query: `?phone_number=eq.${encodeURIComponent(phoneNumber)}&select=record&limit=1`,
+  });
+  return rows?.[0]?.record || null;
+}
+
+async function authReadSession(sid) {
+  const rows = await rest("queueless_sessions", {
+    query: `?id=eq.${encodeURIComponent(sid)}&select=user_id,expires_at&limit=1`,
+  });
+  return rows?.[0] ? { userId: rows[0].user_id, expiresAt: new Date(rows[0].expires_at).getTime() } : null;
+}
+
+async function authWriteSession(sid, session) {
+  await rest("queueless_sessions", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=minimal",
+    body: { id: sid, user_id: session.userId, expires_at: new Date(session.expiresAt).toISOString() },
+  });
+}
+
+async function authDeleteSession(sid) {
+  await rest("queueless_sessions", { method: "DELETE", query: `?id=eq.${encodeURIComponent(sid)}` });
+}
+
 function getSupabasePublicConfig() {
   const cfg = getConfig();
   return {
@@ -400,6 +440,12 @@ async function createEncounter({
 
 module.exports = {
   isSupabaseConfigured,
+  authReadUsers,
+  authWriteUser,
+  authFindUserByPhone,
+  authReadSession,
+  authWriteSession,
+  authDeleteSession,
   getSupabasePublicConfig,
   ensureHouseholdForUser,
   listVaultDocuments,

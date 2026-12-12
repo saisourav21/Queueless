@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "functions": {
+    "api/[...path].js": { "includeFiles": "queueless/health-claims/dist/client/**" }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/$1" },
+    { "source": "/health-claims", "destination": "/queueless/health-claims/dist/client/index.html" },
+    { "source": "/health-claims/(.*)", "destination": "/queueless/health-claims/dist/client/$1" }
+  ]
+}
