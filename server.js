@@ -61,6 +61,9 @@ const MIME_TYPES = {
 // --- JSON Store Helpers ---
 
 function ensureStores() {
+  // Vercel's function filesystem is read-only. When Supabase is configured,
+  // auth state lives there and these local JSON stores are not needed.
+  if (process.env.VERCEL && supabase.isSupabaseConfigured()) return;
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
