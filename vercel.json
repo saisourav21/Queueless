@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "functions": {
-    "api/[...path].js": { "includeFiles": "queueless/health-claims/dist/client/**" }
+    "api/**/*.js": { "includeFiles": "queueless/health-claims/dist/client/**" }
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
